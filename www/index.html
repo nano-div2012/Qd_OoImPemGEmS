@@ -1,11 +1,131 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-    <meta http-equiv="Refresh" content="0; url='https://example.com/'" />
-    <script>window.location.replace("https://example.com/");</script>
-</head>
-<body style="margin:0;padding:0;background-color:#ffffff;display:flex;justify-content:center;align-items:center;height:100vh;font-family:sans-serif;">
-    Redirecting...
-</body>
-</html>
+<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Block Blast Mod</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1729;color:#f3f6ff;font:16px system-ui;text-align:center}main{max-width:480px;margin:auto;padding:14px}h1{font-size:25px;margin:8px}button,input{font:inherit;border:0;border-radius:10px;padding:11px;color:white;background:#3064d7}button{cursor:pointer;touch-action:manipulation}input{background:#253a59;width:100%}.stats,.actions,.tray{display:flex;justify-content:space-around;align-items:center;gap:8px;margin:14px 0}.stats b{display:block;font-size:25px}.stats small,small{color:#aebed8}#board{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;padding:7px;border:2px solid #344968;border-radius:14px;background:#101d30;touch-action:none}.cell{aspect-ratio:1;background:#1b2b43;border-radius:5px;min-width:0}.filled,.tile{box-shadow:inset 0 3px 2px #ffffff45,inset 0 -3px 1px #0003}.ghost{background:#ffffff60}.tray{min-height:90px}.piece{flex:1;min-height:80px;display:grid;gap:2px;align-content:center;justify-content:center;padding:5px;background:#14243a;border:2px solid transparent}.piece.active{border-color:#f8cf65}.mini{width:clamp(12px,4.5vw,23px);aspect-ratio:1;border-radius:4px}.actions{flex-wrap:wrap}#mod{background:#d28a16}dialog{background:#203554;color:white;border:1px solid #52729e;border-radius:16px;width:min(92vw,400px);text-align:left;padding:20px}dialog::backdrop{background:#0009}dialog button{margin:5px 2px}#shapes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#shapes button{font-size:12px;padding:8px 3px}ol{padding-left:25px}li{padding:5px}#status{min-height:22px;color:#aebed8;font-size:14px}
+</style>
+<main><h1>BLOCK BLAST MOD</h1>
+<div class="stats"><div><small>SKOR</small><b id="score">0</b></div><div><small>REKOR</small><b id="best">0</b></div><div><small>COMBO</small><b id="combo">0</b></div></div>
+<div id="board"></div><div class="tray" id="tray"></div><div id="status">Pilih blok, lalu ketuk papan.</div>
+<div class="actions"><button id="mod">MOD PANEL</button><button id="rank">Leaderboard</button><button id="reset">Ulang</button></div>
+</main>
+<dialog id="panel"><h2>Mod Panel</h2><div id="login"><input id="pw" type="password" placeholder="Password"><button id="unlock">Masuk</button><p id="err"></p></div>
+<div id="tools" hidden><button id="afk">Aktifkan AFK pintar</button><p>Pilih bentuk untuk mengganti blok terpilih:</p><div id="shapes"></div></div><button class="close">Tutup</button></dialog>
+<dialog id="leader"><h2>Leaderboard lokal</h2><ol id="list"></ol><button class="close">Tutup</button></dialog>
+<dialog id="over"><h2>Game Over</h2><p id="result"></p><input id="name" maxlength="20" placeholder="Nama pemain" value="Pemain"><button id="save">Simpan & main lagi</button></dialog>
+<script>
+const $=id=>document.getElementById(id),N=8;
+const shapes=[
+[[0,0]],[[0,0],[1,0]],[[0,0],[0,1]],[[0,0],[1,0],[2,0]],[[0,0],[0,1],[0,2]],
+[[0,0],[1,0],[0,1],[1,1]],[[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]],
+[[0,0],[0,1],[1,1]],[[1,0],[0,1],[1,1]],[[0,0],[1,0],[2,0],[3,0]],[[0,0],[1,0],[2,0],[3,0],[4,0]],
+[[0,0],[0,1],[0,2],[1,2]],[[0,0],[1,0],[2,0],[1,1]],[[0,0],[1,0],[0,1],[1,1],[0,2],[1,2]]
+];
+const colors=['#f34e68','#21b9aa','#428fe6','#a66ae4','#e9a43c','#39bd75'];
+let board,hand,score,combo,selected,afk=false,unlocked=false,interval=null,ended=false;
+const rand=a=>a[Math.floor(Math.random()*a.length)];
+function get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}
+function put(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+let best=get('bb_best',0),ranks=get('bb_ranks',[]);
+function piece(i){return {s:shapes[i??Math.floor(Math.random()*shapes.length)],c:rand(colors)}}
+function deal(){hand=[piece(),piece(),piece()];selected=0}
+function stop(){afk=false;clearInterval(interval);interval=null;$('afk').textContent='Aktifkan AFK pintar'}
+function reset(){stop();board=Array(64).fill(null);score=0;combo=0;ended=false;deal();render()}
+function positions(b,p){
+ if(!p)return [];
+ let out=[];for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+ let ids=[];if(p.s.every(([dx,dy])=>x+dx<N&&y+dy<N&&!b[(y+dy)*N+x+dx])){
+ ids=p.s.map(([dx,dy])=>(y+dy)*N+x+dx);out.push({x,y,ids})}}
+ return out
+}
+function apply(b,p,m){
+ let a=b.slice();m.ids.forEach(i=>a[i]=p.c);
+ let lines=0,clear=new Set();
+ for(let k=0;k<N;k++){
+ let row=Array.from({length:N},(_,j)=>k*N+j),col=Array.from({length:N},(_,j)=>j*N+k);
+ for(let line of [row,col])if(line.every(i=>a[i])){lines++;line.forEach(i=>clear.add(i))}
+ }
+ clear.forEach(i=>a[i]=null);return {b:a,lines}
+}
+function evaluate(b){
+ let empty=0,adj=0,holes=0,big=0;
+ for(let i=0;i<64;i++){
+ if(!b[i]){empty++;let x=i%8,y=i>>3;
+ let neighbors=0;for(let [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+ let xx=x+dx,yy=y+dy;if(xx>=0&&xx<8&&yy>=0&&yy<8&&!b[yy*8+xx])neighbors++}
+ adj+=neighbors;if(neighbors===0)holes++;
+ if(x<6&&y<6&&!b[i+1]&&!b[i+2]&&!b[i+8]&&!b[i+9]&&!b[i+10]&&!b[i+16]&&!b[i+17]&&!b[i+18])big++;
+ }}
+ return empty*1.5+adj*.22-holes*5+Math.min(big,5)*2
+}
+// Search all orders of the current hand, keeping a beam of the best states.
+function choose(){
+ let states=[{b:board,h:hand,first:null,v:0,chain:combo}];
+ let bestMove=null,bestVal=-Infinity;
+ for(let depth=0;depth<3;depth++){
+ let next=[];
+ for(let st of states)for(let i=0;i<3;i++){
+ let p=st.h[i];if(!p)continue;
+ for(let m of positions(st.b,p)){
+ let a=apply(st.b,p,m),h=st.h.slice();h[i]=null;
+ let chain=a.lines?st.chain+1:0;
+ let v=st.v+p.s.length+a.lines*12+chain*2;
+ let first=st.first??{i,m};
+ let val=v+evaluate(a.b);
+ if(val>bestVal){bestVal=val;bestMove=first}
+ next.push({b:a.b,h,first,v,chain,rank:val});
+ }}
+ if(!next.length)break;
+ next.sort((a,b)=>b.rank-a.rank);
+ states=next.slice(0,30);
+ // Prefer completing more of the current hand when possible.
+ bestVal=-Infinity;
+ for(let st of states){if(st.rank>bestVal){bestVal=st.rank;bestMove=st.first}}
+ }
+ return bestMove
+}
+function place(i,m){
+ if(ended||!hand[i])return;
+ let p=hand[i],a=apply(board,p,m);board=a.b;
+ combo=a.lines?combo+1:0;score+=p.s.length+a.lines*10*Math.max(1,combo);
+ best=Math.max(best,score);put('bb_best',best);hand[i]=null;
+ if(hand.every(p=>!p))deal();
+ else selected=hand.findIndex(Boolean);
+ render()
+}
+function render(){
+ $('score').textContent=score;$('best').textContent=best;$('combo').textContent=combo;
+ $('board').innerHTML='';board.forEach((c,i)=>{
+ let d=document.createElement('div');d.className='cell'+(c?' filled':'');if(c)d.style.background=c;
+ d.dataset.i=i;$('board').append(d)
+ });
+ $('tray').innerHTML='';hand.forEach((p,i)=>{
+ let d=document.createElement('button');d.className='piece'+(i===selected&&p?' active':'');
+ if(p){let w=Math.max(...p.s.map(a=>a[0]))+1,h=Math.max(...p.s.map(a=>a[1]))+1;
+ d.style.gridTemplateColumns=`repeat(${w},auto)`;d.style.gridTemplateRows=`repeat(${h},auto)`;
+ for(let [x,y] of p.s){let t=document.createElement('span');t.className='mini tile';t.style.background=p.c;t.style.gridColumn=x+1;t.style.gridRow=y+1;d.append(t)}
+ d.onclick=()=>{selected=i;render()}}
+ else d.disabled=true;
+ $('tray').append(d)
+ });
+ $('status').textContent=afk?'AFK pintar aktif':'Pilih blok, lalu ketuk papan.';
+ if(!ended&&!hand.some(p=>positions(board,p).length)){
+ ended=true;stop();$('result').textContent='Skor akhir: '+score;$('over').showModal()
+ }
+}
+$('board').onclick=e=>{if(afk||ended||e.target.dataset.i===undefined)return;
+ let idx=+e.target.dataset.i,x=idx%8,y=idx>>3;
+ let p=hand[selected];if(!p)return;
+ let m=positions(board,p).find(m=>m.x===x&&m.y===y);
+ if(m)place(selected,m);else $('status').textContent='Blok tidak muat di sini.';
+};
+$('mod').onclick=()=>{$('panel').showModal();$('login').hidden=unlocked;$('tools').hidden=!unlocked};
+$('unlock').onclick=()=>{if($('pw').value==='hanzblok'){unlocked=true;$('login').hidden=true;$('tools').hidden=false;$('err').textContent=''}else $('err').textContent='Password salah'};
+$('afk').onclick=()=>{if(afk){stop();render();return}afk=true;$('afk').textContent='Matikan AFK';$('panel').close();render();if(!ended)interval=setInterval(()=>{let m=choose();if(m)place(m.i,m.m);else render()},450)};
+shapes.forEach((s,i)=>{let b=document.createElement('button');b.textContent='Blok '+(i+1);b.onclick=()=>{if(!ended){if(selected<0)selected=0;hand[selected]=piece(i);$('panel').close();render()}};$('shapes').append(b)});
+$('rank').onclick=()=>{$('list').innerHTML='';if(!ranks.length){let l=document.createElement('li');l.textContent='Belum ada skor tersimpan.';$('list').append(l)}else ranks.forEach(r=>{let l=document.createElement('li');l.textContent=r.name+' — '+r.score;$('list').append(l)});$('leader').showModal()};
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+$('save').onclick=()=>{let name=$('name').value.trim()||'Pemain';ranks.push({name,score});ranks.sort((a,b)=>b.score-a.score);ranks=ranks.slice(0,10);put('bb_ranks',ranks);$('over').close();reset()};
+$('reset').onclick=()=>{reset()};
+reset();
+</script></html>
